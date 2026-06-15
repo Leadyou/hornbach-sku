@@ -23,6 +23,17 @@ PUBLIC_STATIC = ROOT_DIR / "public" / "static"
 _ON_VERCEL = bool(os.getenv("VERCEL"))
 
 
+class BipSubjectsBody(BaseModel):
+    page: int = Field(default=1, ge=1, le=500)
+    category: Optional[str] = Field(default=None, max_length=200)
+
+
+class BipScrapeBody(BaseModel):
+    bip_url: str = Field(max_length=512)
+    limit_per_section: int = Field(default=50, ge=1, le=500)
+    delay_sec: float = Field(default=0.5, ge=0.0, le=5.0)
+
+
 class AnalyzeRequest(BaseModel):
     sku: str = Field(default="", max_length=256)
     quantity: int = Field(default=1, ge=1, le=10_000_000)
@@ -283,6 +294,43 @@ async def api_import(request: Request, file: UploadFile = File(...)):
     except Exception as e:
         print("hornbach-sku api_import:", repr(e), flush=True)
         return JSONResponse({"ok": False, "message": str(e)}, status_code=500)
+
+
+@app.post("/api/bip/subjects")
+def api_bip_subjects(body: BipSubjectsBody):
+    """Pobiera listę podmiotów ze spisu bip.gov.pl/subjects/."""
+    try:
+        from backend.scrape.bip.subjects import fetch_subjects
+
+        items = fetch_subjects(page=body.page, category=body.category)
+        return JSONResponse({"ok": True, "page": body.page, "count": len(items), "items": items})
+    except ValueError as e:
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=400)
+    except Exception as e:
+        print("bip_subjects:", repr(e), flush=True)
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=502)
+
+
+@app.post("/api/bip/scrape")
+def api_bip_scrape(body: BipScrapeBody):
+    """
+    Scrapuje uchwały i zarządzenia z podanego URL-a BIP.
+    Wchodzi na stronę główną BIP, szuka sekcji dokumentów, pobiera listę pozycji.
+    """
+    try:
+        from backend.scrape.bip.docs import scrape_bip
+
+        result = scrape_bip(
+            body.bip_url,
+            limit_per_section=body.limit_per_section,
+            delay_sec=body.delay_sec,
+        )
+        return JSONResponse({"ok": True, **result})
+    except ValueError as e:
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=400)
+    except Exception as e:
+        print("bip_scrape:", repr(e), flush=True)
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=502)
 
 
 @app.get("/favicon.ico")
